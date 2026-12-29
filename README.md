@@ -17,6 +17,7 @@ pytest · ruff · Docker Compose · uv.
 - [Execução com Docker](#execução-com-docker)
 - [Endpoints](#endpoints)
 - [Acesso remoto](#acesso-remoto)
+- [Logs](#logs)
 - [Problemas comuns](#problemas-comuns)
 - [Desenvolvimento local, testes e lint](#desenvolvimento-local-testes-e-lint)
 - [Decisões e trade-offs](#decisões-e-trade-offs)
@@ -130,16 +131,25 @@ O compose sobe:
 | `api`       | roda `alembic upgrade head` e inicia o uvicorn na porta 8000              |
 | `collector` | mesma imagem, executa o CLI de coleta (perfil `tools`, sob demanda)       |
 
-Coletar dados (até 7 dias por execução; sem argumentos coleta hoje + 6 dias, em UTC):
+Fluxo principal — coletar e consultar **sem argumentos** (janela padrão: hoje .. hoje+6, UTC):
+
+```bash
+docker compose run --rm collector collect          # coleta os próximos 7 dias
+curl http://localhost:8000/approaches              # consulta a mesma janela
+```
+
+Rodar a coleta de novo retorna `"approaches_inserted": 0` — nada é duplicado.
+
+Com datas explícitas (até 7 dias por coleta):
 
 ```bash
 docker compose run --rm collector collect --start 2026-12-29 --end 2026-12-30
 # {"start_date": "2026-12-29", "end_date": "2026-12-30", "asteroids_upserted": 5, "approaches_received": 5, "approaches_inserted": 5}
 ```
 
-Rodar de novo o mesmo comando retorna `"approaches_inserted": 0` — nada é duplicado.
-
-A coleta também pode ser disparada pelo Swagger via `POST /collect`.
+A coleta também pode ser disparada pelo Swagger via `POST /collect`; os campos de data já abrem
+preenchidos com hoje e hoje+6 (o schema OpenAPI é gerado com as datas do dia a cada acesso).
+O Swagger UI não oferece seletor de calendário: digite as datas no formato `YYYY-MM-DD`.
 
 - Swagger UI: <http://localhost:8000/docs>
 - ReDoc: <http://localhost:8000/redoc>
@@ -147,8 +157,30 @@ A coleta também pode ser disparada pelo Swagger via `POST /collect`.
 
 Para encerrar: `docker compose down` (mantém os dados) ou `docker compose down -v` (apaga o volume).
 
-Atalhos equivalentes com `make`: `make up`, `make collect START=2026-12-29 END=2026-12-30`,
-`make logs`, `make down`.
+Atalhos equivalentes com `make`: `make up`, `make collect` (ou
+`make collect START=2026-12-29 END=2026-12-30`), `make logs`, `make down`.
+
+### Janela de datas padrão
+
+Vale para o CLI, `POST /collect`, `GET /approaches` e `GET /approaches/closest`. Datas são dias
+UTC no formato `YYYY-MM-DD`, inclusivos, resolvidas **a cada requisição** (nunca fixadas no
+startup):
+
+| Informado               | Período usado                     |
+|-------------------------|-----------------------------------|
+| nenhuma data            | hoje .. hoje + 6                  |
+| só `start_date`         | `start_date` .. `start_date` + 6  |
+| só `end_date`           | `end_date` − 6 .. `end_date`      |
+| as duas                 | exatamente o informado            |
+
+- `end_date < start_date` → `422`.
+- O limite de **7 dias vale só para a coleta** (restrição da NASA); consultas aceitam qualquer
+  intervalo explícito, por exemplo um ano inteiro.
+- Só `end_date` gera a janela de 7 dias *terminando* nessa data: usar "hoje" como início
+  inverteria o intervalo sempre que `end_date` estivesse no passado.
+- **Trade-off**: consultar sem datas mostra só a janela atual. Histórico coletado fora dela
+  continua no banco, mas exige datas explícitas (`?start_date=...&end_date=...`).
+- As respostas de `/approaches` trazem `start_date`/`end_date` efetivamente aplicados.
 
 ## Endpoints
 
@@ -164,8 +196,8 @@ Parâmetros de `/approaches`:
 
 | Parâmetro    | Tipo / valores                              | Padrão        |
 |--------------|---------------------------------------------|---------------|
-| `start_date` | `YYYY-MM-DD` (dia UTC, inclusivo)           | —             |
-| `end_date`   | `YYYY-MM-DD` (dia UTC, inclusivo)           | —             |
+| `start_date` | `YYYY-MM-DD` (dia UTC, inclusivo)           | hoje          |
+| `end_date`   | `YYYY-MM-DD` (dia UTC, inclusivo)           | hoje + 6      |
 | `hazardous`  | `true` / `false`                            | —             |
 | `order_by`   | `approach_at`, `miss_distance`, `velocity`  | `approach_at` |
 | `direction`  | `asc`, `desc`                               | `asc`         |
@@ -178,20 +210,23 @@ Exemplos:
 curl http://localhost:8000/health
 # {"status":"ok","database":"ok"}
 
-# Aproximações de asteroides potencialmente perigosos, das mais próximas para as mais distantes
+# Coleta sob demanda da janela padrão (hoje .. hoje+6)
+curl -X POST http://localhost:8000/collect
+
+# Aproximações da janela padrão
+curl http://localhost:8000/approaches
+
+# Potencialmente perigosos da janela padrão, das mais próximas para as mais distantes
 curl "http://localhost:8000/approaches?hazardous=true&order_by=miss_distance&limit=10"
 
-# As mais rápidas em um período, segunda página
+# A passagem mais próxima da janela padrão
+curl http://localhost:8000/approaches/closest
+
+# Período explícito (fora da janela padrão): as mais rápidas, segunda página
 curl "http://localhost:8000/approaches?start_date=2026-12-29&end_date=2026-12-30&order_by=velocity&direction=desc&limit=2&offset=2"
 
-# A passagem mais próxima do período
-curl "http://localhost:8000/approaches/closest?start_date=2026-12-29&end_date=2026-12-30"
-
-# Detalhe de um asteroide com histórico
+# Detalhe de um asteroide com histórico completo (independe de datas)
 curl http://localhost:8000/asteroids/3177201
-
-# Coleta sob demanda
-curl -X POST "http://localhost:8000/collect?start_date=2026-12-29&end_date=2026-12-30"
 ```
 
 Exemplo de item retornado por `/approaches`:
@@ -217,6 +252,9 @@ Exemplo de item retornado por `/approaches`:
 }
 ```
 
+A página de `/approaches` tem o formato
+`{"start_date": "...", "end_date": "...", "total": N, "limit": 50, "offset": 0, "items": [...]}`.
+
 Banco vazio retorna lista vazia (`{"total": 0, ..., "items": []}`), não erro. Parâmetros
 inválidos (datas fora do formato, `end_date < start_date`, `limit > 500`, janela de coleta maior
 que 7 dias) retornam `422`. Falha na NASA durante `POST /collect` retorna `502`.
@@ -236,6 +274,26 @@ fica exposto à rede.
 Em produção, recomenda-se colocar um proxy reverso com HTTPS (ex.: Nginx/Caddy) na frente da API
 e trocar as credenciais padrão do banco no `.env`. Sem abrir portas, também é possível usar um
 túnel SSH: `ssh -L 8000:localhost:8000 usuario@servidor` e abrir `http://localhost:8000/docs`.
+
+## Logs
+
+Texto simples, num único formato para a aplicação e o uvicorn
+(`2026-12-29 21:20:27,701 INFO app.services.collector: ...`), em stdout/stderr do container
+(`docker compose logs api`). Nível ajustável por `LOG_LEVEL`.
+
+| Evento                                         | Nível            |
+|------------------------------------------------|------------------|
+| Resumo de cada coleta (asteroides/aproximações) | INFO            |
+| Requisições HTTP (log de acesso do uvicorn)    | INFO             |
+| Retry de chamada à NASA (429/5xx/rede)         | WARNING          |
+| `POST /collect` com janela inválida (422)      | INFO             |
+| `POST /collect` com falha na NASA (502)        | WARNING          |
+| `/health` sem banco (503) — só o tipo da exceção | ERROR          |
+| CLI: erro de uso / erro da NASA                | WARNING / ERROR  |
+
+A chave da NASA **nunca** aparece nos logs: o httpx (que registraria a URL com `api_key`) fica em
+`WARNING`, e mensagens de erro da NASA são higienizadas antes de logar. A falha de `/health`
+registra só o tipo da exceção, sem DSN, usuário ou senha do banco.
 
 ## Problemas comuns
 
@@ -257,7 +315,7 @@ uv sync                            # cria .venv com Python 3.12 e dependências 
 docker compose up -d --wait db     # PostgreSQL em localhost:5433 (app e testes)
 uv run alembic upgrade head        # aplica as migrations (DATABASE_URL do .env)
 uv run uvicorn app.main:app --reload
-uv run python -m app.cli collect --start 2026-12-29 --end 2026-12-30
+uv run python -m app.cli collect   # janela padrão; ou --start/--end YYYY-MM-DD
 ```
 
 Testes:
@@ -268,11 +326,13 @@ make lint        # ruff check + ruff format --check
 ```
 
 - **Unitários** (`tests/unit`): parsing do client com fixture no formato real da NeoWs (respx),
-  conversão para `Decimal`/timestamp UTC, validação da janela de 7 dias, retry em 429/5xx/rede,
-  ausência da chave em mensagens de erro e logs, CLI.
+  conversão para `Decimal`/timestamp UTC, regras da janela de datas e limite de 7 dias, retry em
+  429/5xx/rede, ausência da chave em mensagens de erro e logs, CLI (incluindo logs de erro).
 - **Integração** (`tests/integration`): rodam contra **PostgreSQL real** (não SQLite), com o
   schema criado pelas migrations do Alembic. Cobrem a idempotência do coletor e os endpoints
-  (filtros, ordenação, paginação, 404, 422, 502) via `TestClient`.
+  (filtros, ordenação, paginação, janela padrão, 404, 422, 502), os defaults de data no
+  `/openapi.json` e os logs de falha (sem chave nem credenciais) via `TestClient`. "Hoje" é
+  injetado nos testes: nenhum depende do relógio real.
   - O banco é definido por `TEST_DATABASE_URL`
     (padrão `postgresql+psycopg://neows:neows@localhost:5433/neows_test`, o PostgreSQL do
     compose) e é criado
@@ -310,10 +370,10 @@ O CI (GitHub Actions, `.github/workflows/ci.yml`) executa `ruff check`, `ruff fo
 ├── app/
 │   ├── api/                  # rotas, schemas de resposta e dependências FastAPI
 │   ├── clients/nasa_neows.py # cliente HTTP da NeoWs (retry, parsing, validação da janela)
-│   ├── core/                 # configuração (pydantic-settings) e logging
+│   ├── core/                 # configuração, logging e regras da janela de datas
 │   ├── db/                   # base declarativa, modelos e sessão SQLAlchemy
 │   ├── services/             # coletor (escrita idempotente) e consultas (leitura)
-│   ├── cli.py                # python -m app.cli collect --start ... --end ...
+│   ├── cli.py                # python -m app.cli collect [--start ...] [--end ...]
 │   └── main.py               # aplicação FastAPI
 ├── docker/start-api.sh       # migrations + uvicorn
 ├── tests/
