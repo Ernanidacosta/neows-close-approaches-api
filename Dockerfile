@@ -29,7 +29,8 @@ COPY --from=builder /app/.venv /app/.venv
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
-COPY docker/start-api.sh /usr/local/bin/start-api
+# --chmod garante o bit de execução independentemente do modo do arquivo no checkout.
+COPY --chmod=755 docker/start-api.sh /usr/local/bin/start-api
 
 USER app
 EXPOSE 8000
