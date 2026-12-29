@@ -1,9 +1,9 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import create_engine, pool
 
-from app.core.config import get_settings
+from app.core.config import get_settings, normalize_database_url
 from app.db import models  # noqa: F401  (registra os modelos no metadata)
 from app.db.base import Base
 
@@ -12,16 +12,22 @@ config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
-# Permite que quem chama (ex.: testes) injete a URL; senão usa a configuração da aplicação.
-if not config.get_main_option("sqlalchemy.url"):
-    config.set_main_option("sqlalchemy.url", get_settings().database_url)
-
 target_metadata = Base.metadata
+
+
+def _database_url() -> str:
+    """URL injetada por quem chama (ex.: testes) ou a da aplicação, sempre com driver psycopg.
+
+    A URL é usada diretamente (sem `config.set_main_option`), pois o ConfigParser trataria
+    um `%` de senha URL-encoded como interpolação.
+    """
+    url = config.get_main_option("sqlalchemy.url") or get_settings().database_url
+    return normalize_database_url(url)
 
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=config.get_main_option("sqlalchemy.url"),
+        url=_database_url(),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -31,11 +37,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    connectable = create_engine(_database_url(), poolclass=pool.NullPool)
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():

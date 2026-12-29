@@ -1,7 +1,23 @@
 from functools import lru_cache
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_PSYCOPG_SCHEME = "postgresql+psycopg://"
+_BARE_POSTGRES_SCHEMES = ("postgres://", "postgresql://")
+
+
+def normalize_database_url(url: str) -> str:
+    """Usa o driver psycopg 3 em URLs PostgreSQL sem driver explícito.
+
+    Provedores como o Render entregam `postgresql://...` (ou `postgres://...`); para o
+    SQLAlchemy isso significaria psycopg2, que não é dependência do projeto. URLs que já
+    indicam driver (`postgresql+...://`) ficam como estão.
+    """
+    for scheme in _BARE_POSTGRES_SCHEMES:
+        if url.startswith(scheme):
+            return _PSYCOPG_SCHEME + url.removeprefix(scheme)
+    return url
 
 
 class Settings(BaseSettings):
@@ -15,6 +31,11 @@ class Settings(BaseSettings):
     http_timeout_seconds: float = Field(default=15.0, gt=0)
     http_max_retries: int = Field(default=3, ge=0)
     log_level: str = "INFO"
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg_driver(cls, value: str) -> str:
+        return normalize_database_url(value)
 
 
 @lru_cache

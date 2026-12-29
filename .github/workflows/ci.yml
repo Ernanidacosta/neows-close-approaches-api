@@ -25,7 +25,8 @@ jobs:
           --health-retries 10
 
     env:
-      TEST_DATABASE_URL: postgresql+psycopg://neows:neows@localhost:5432/neows_test
+      # Formato sem driver (como o connectionString do Render): exercita a normalização da URL.
+      TEST_DATABASE_URL: postgresql://neows:neows@localhost:5432/neows_test
       REQUIRE_DB: "1"
 
     steps:

@@ -18,6 +18,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.clients.nasa_neows import NearEarthObject, parse_feed
+from app.core.config import normalize_database_url
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://neows:neows@localhost:5433/neows_test"
@@ -46,7 +47,8 @@ def _ensure_database(url: str) -> None:
 
 @pytest.fixture(scope="session")
 def engine() -> Iterator[Engine]:
-    url = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+    raw_url = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+    url = normalize_database_url(raw_url)
     try:
         _ensure_database(url)
     except OperationalError as exc:
@@ -56,7 +58,9 @@ def engine() -> Iterator[Engine]:
         pytest.skip(message)
 
     config = Config(str(ROOT / "alembic.ini"))
-    config.set_main_option("sqlalchemy.url", url)
+    # URL como veio do ambiente: com TEST_DATABASE_URL no formato `postgresql://` (como no CI e
+    # no Render), a normalização do alembic/env.py também é exercitada.
+    config.set_main_option("sqlalchemy.url", raw_url)
     config.attributes["configure_logger"] = False
     command.downgrade(config, "base")
     command.upgrade(config, "head")
