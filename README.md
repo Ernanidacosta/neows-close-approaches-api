@@ -17,6 +17,7 @@ pytest · ruff · Docker Compose · uv.
 - [Execução com Docker](#execução-com-docker)
 - [Endpoints](#endpoints)
 - [Acesso remoto](#acesso-remoto)
+- [Problemas comuns](#problemas-comuns)
 - [Desenvolvimento local, testes e lint](#desenvolvimento-local-testes-e-lint)
 - [Decisões e trade-offs](#decisões-e-trade-offs)
 - [Estrutura de pastas](#estrutura-de-pastas)
@@ -235,6 +236,19 @@ fica exposto à rede.
 Em produção, recomenda-se colocar um proxy reverso com HTTPS (ex.: Nginx/Caddy) na frente da API
 e trocar as credenciais padrão do banco no `.env`. Sem abrir portas, também é possível usar um
 túnel SSH: `ssh -L 8000:localhost:8000 usuario@servidor` e abrir `http://localhost:8000/docs`.
+
+## Problemas comuns
+
+- **`port is already allocated` ao subir o compose**: outra aplicação já usa a porta no host.
+  Ajuste `API_PORT` (padrão 8000) e/ou `POSTGRES_PORT` (padrão 5433) no `.env` e rode
+  `docker compose up -d` de novo. Se mudar `POSTGRES_PORT`, ajuste também a porta em
+  `DATABASE_URL`/`TEST_DATABASE_URL` para uso fora do Docker.
+- **`NeoWs returned HTTP 429` na coleta**: o limite da `DEMO_KEY` é por IP e baixo. Gere uma chave
+  própria e gratuita em <https://api.nasa.gov/>, coloque em `NASA_API_KEY` no `.env` e recrie os
+  containers (`docker compose up -d`).
+- **`NeoWs returned HTTP 403`**: chave inválida em `NASA_API_KEY`.
+- **Recomeçar do zero** (apaga o banco): `docker compose down -v` e depois
+  `docker compose up -d --build`.
 
 ## Desenvolvimento local, testes e lint
 
