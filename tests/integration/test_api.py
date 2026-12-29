@@ -139,6 +139,29 @@ def test_closest_404_mentions_resolved_window(api, clock) -> None:
     )
 
 
+def test_openapi_date_defaults_follow_today(api, clock) -> None:
+    def date_defaults() -> dict[tuple[str, str], str]:
+        paths = api.get("/openapi.json").json()["paths"]
+        return {
+            (path, param["name"]): param["schema"]["default"]
+            for path in ("/approaches", "/approaches/closest", "/collect")
+            for operation in paths[path].values()
+            for param in operation["parameters"]
+            if param["name"] in ("start_date", "end_date")
+        }
+
+    first = date_defaults()
+    clock.today = date(2027, 3, 10)
+    second = date_defaults()
+
+    assert len(first) == 6
+    for path in ("/approaches", "/approaches/closest", "/collect"):
+        assert first[(path, "start_date")] == "2026-12-29"
+        assert first[(path, "end_date")] == "2027-01-04"
+        assert second[(path, "start_date")] == "2027-03-10"
+        assert second[(path, "end_date")] == "2027-03-16"
+
+
 @pytest.mark.usefixtures("seeded")
 def test_list_approaches_defaults_to_chronological_order_with_embedded_asteroid(api) -> None:
     body = api.get("/approaches").json()

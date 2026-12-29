@@ -1,5 +1,9 @@
+from datetime import date
+
 from fastapi import FastAPI
 
+from app.api.deps import get_today
+from app.api.openapi import install_dynamic_openapi
 from app.api.routes import router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -10,6 +14,9 @@ Consulta de aproximações de asteroides à Terra coletadas da
 
 Fluxo: `POST /collect` (ou o CLI) busca um período de até 7 dias na NASA e grava no
 PostgreSQL; os demais endpoints consultam apenas o banco local.
+
+Sem datas, coleta e consultas usam a janela padrão **hoje .. hoje+6 (UTC)**. Para consultar
+dados fora dessa janela, informe `start_date`/`end_date` (formato `YYYY-MM-DD`).
 """
 
 TAGS = [
@@ -29,6 +36,12 @@ def create_app() -> FastAPI:
         openapi_tags=TAGS,
     )
     app.include_router(router)
+
+    def today() -> date:
+        # Mesma fonte de "hoje" dos endpoints, respeitando overrides de dependência (testes).
+        return app.dependency_overrides.get(get_today, get_today)()
+
+    install_dynamic_openapi(app, today)
     return app
 
 
