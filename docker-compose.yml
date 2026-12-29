@@ -1,0 +1,49 @@
+name: neows
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-neows}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-neows}
+      POSTGRES_DB: ${POSTGRES_DB:-neows}
+    ports:
+      # Publicado só em localhost: permite rodar testes/CLI do host.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: .
+    image: neows-api:local
+    environment: &app-env
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-neows}:${POSTGRES_PASSWORD:-neows}@db:5432/${POSTGRES_DB:-neows}
+      NASA_API_KEY: ${NASA_API_KEY:-DEMO_KEY}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Coletor sob demanda (mesma imagem):
+  #   docker compose run --rm collector collect --start 2026-12-29 --end 2026-12-30
+  collector:
+    image: neows-api:local
+    entrypoint: ["python", "-m", "app.cli"]
+    command: ["collect"]
+    environment: *app-env
+    depends_on:
+      api:
+        condition: service_healthy  # garante que as migrations já foram aplicadas
+    profiles: ["tools"]
+
+volumes:
+  pgdata:
