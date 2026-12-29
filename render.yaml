@@ -18,8 +18,10 @@ services:
           property: connectionString
       - key: NASA_API_KEY
         sync: false
+      # Gerado pelo Render (valor aleatório de 256 bits): nunca fica vazio, logo /collect
+      # nunca fica aberto por esquecimento. Consulte o valor em Environment no Dashboard.
       - key: COLLECT_TOKEN
-        sync: false
+        generateValue: true
       - key: LOG_LEVEL
         value: INFO
 
