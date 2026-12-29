@@ -7,8 +7,21 @@ Coleta dados de **aproximações de asteroides à Terra** da API pública
 Stack: Python 3.12 · FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL 16 · httpx · Pydantic v2 ·
 pytest · ruff · Docker Compose · uv.
 
+## Demo online
+
+- Swagger: `https://<URL-DO-RENDER>/docs` *(preenchido após o deploy)*
+- Hospedada no plano Free do Render: **o primeiro acesso após um período sem uso leva cerca de
+  1 minuto** (o serviço "acorda"); depois responde normalmente.
+- Consultas (`GET`) são abertas. `POST /collect` é **protegido por token** na demo (header
+  `X-Collect-Token`).
+- Os dados são atualizados **diariamente** por um workflow agendado do GitHub Actions
+  (janela hoje .. hoje+6).
+
+O caminho principal para avaliar o projeto continua sendo o [Docker local](#execução-com-docker).
+
 ## Sumário
 
+- [Demo online](#demo-online)
 - [Por que a NeoWs](#por-que-a-neows)
 - [Arquitetura](#arquitetura)
 - [Modelo de dados](#modelo-de-dados)
@@ -17,6 +30,7 @@ pytest · ruff · Docker Compose · uv.
 - [Execução com Docker](#execução-com-docker)
 - [Endpoints](#endpoints)
 - [Acesso remoto](#acesso-remoto)
+- [Deploy no Render](#deploy-no-render)
 - [Logs](#logs)
 - [Problemas comuns](#problemas-comuns)
 - [Desenvolvimento local, testes e lint](#desenvolvimento-local-testes-e-lint)
@@ -190,7 +204,7 @@ startup):
 | GET    | `/approaches`          | Lista aproximações com dados do asteroide, filtros e paginação   |
 | GET    | `/approaches/closest`  | Aproximação de menor distância no período (404 se não houver)    |
 | GET    | `/asteroids/{neo_id}`  | Asteroide + histórico de aproximações (404 se não existir)       |
-| POST   | `/collect`             | Coleta na NASA para o período informado (mesma lógica do CLI)    |
+| POST   | `/collect`             | Coleta na NASA para o período informado (mesma lógica do CLI). Exige `X-Collect-Token` se `COLLECT_TOKEN` estiver definido (401 caso contrário) |
 
 Parâmetros de `/approaches`:
 
@@ -275,6 +289,67 @@ Em produção, recomenda-se colocar um proxy reverso com HTTPS (ex.: Nginx/Caddy
 e trocar as credenciais padrão do banco no `.env`. Sem abrir portas, também é possível usar um
 túnel SSH: `ssh -L 8000:localhost:8000 usuario@servidor` e abrir `http://localhost:8000/docs`.
 
+Outra opção, sem servidor próprio, é o [deploy no Render](#deploy-no-render).
+
+## Deploy no Render
+
+O arquivo [`render.yaml`](render.yaml) (Blueprint) descreve a demo no plano Free: a API
+(construída pelo mesmo `Dockerfile`) e um PostgreSQL 16, ambos na região `virginia`, ligados pela
+rede privada do Render. O banco não aceita conexões da internet (`ipAllowList: []`), e o deploy
+automático só acontece depois que o CI do GitHub passa (`autoDeployTrigger: checksPass`).
+
+Como a aplicação se adapta ao Render, sem configuração extra:
+
+- escuta na porta da variável `PORT`, injetada pelo Render (padrão local: 8000);
+- aceita `DATABASE_URL` no formato `postgresql://...` do Render (convertida para o driver
+  psycopg 3);
+- aplica as migrations ao iniciar o container (o plano Free não tem pre-deploy command).
+
+Passo a passo:
+
+1. Gere uma chave da NASA em <https://api.nasa.gov/> (a `DEMO_KEY` funciona, mas o limite por
+   IP é baixo e o IP de saída do Render é compartilhado).
+2. Gere um token para proteger a coleta:
+
+   ```bash
+   python -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+
+3. No [Render Dashboard](https://dashboard.render.com): **New → Blueprint** → selecione este
+   repositório → preencha `NASA_API_KEY` e `COLLECT_TOKEN` quando solicitado → **Apply**.
+   Os valores marcados como `sync: false` só são pedidos nessa criação inicial; depois, altere-os
+   em *Environment* no serviço.
+4. Aguarde o deploy e faça a primeira coleta (o primeiro acesso pode levar ~1 min):
+
+   ```bash
+   curl -X POST "https://<URL-DO-RENDER>/collect" -H "X-Collect-Token: <SEU_TOKEN>"
+   ```
+
+5. Configure a atualização diária no GitHub (workflow `.github/workflows/collect.yml`, todo dia
+   às 09:00 UTC, ou manualmente em *Actions → Daily collect → Run workflow*):
+
+   ```bash
+   gh secret set COLLECT_TOKEN          # cole o mesmo token do passo 2
+   gh variable set DEMO_URL --body "https://<URL-DO-RENDER>"
+   ```
+
+   Enquanto `DEMO_URL` ou `COLLECT_TOKEN` não estiverem configurados, o workflow só emite um
+   aviso e termina com sucesso. Se o token estiver errado, ele falha após as tentativas
+   (`curl` repete qualquer erro, por causa do cold start).
+
+Limites do plano Free (documentação do Render):
+
+- o serviço dorme após **15 min sem tráfego** e leva **~1 min** para acordar;
+- o PostgreSQL Free tem **1 GB** e **expira 30 dias após a criação** (é preciso recriá-lo, e a
+  próxima coleta repovoa a janela atual);
+- não há shell nem jobs avulsos no plano Free; por isso a coleta é feita via `POST /collect`.
+- O GitHub desativa workflows agendados em repositórios públicos sem atividade por 60 dias;
+  nesse caso, basta reativá-lo na aba *Actions*.
+
+Para testar a proteção da coleta localmente, defina `COLLECT_TOKEN` no `.env` e recrie a API
+(`docker compose up -d`); vazio, a coleta fica aberta. No Swagger, use o botão **Authorize**
+para enviar o header.
+
 ## Logs
 
 Texto simples, num único formato para a aplicação e o uvicorn
@@ -288,6 +363,7 @@ Texto simples, num único formato para a aplicação e o uvicorn
 | Retry de chamada à NASA (429/5xx/rede)         | WARNING          |
 | `POST /collect` com janela inválida (422)      | INFO             |
 | `POST /collect` com falha na NASA (502)        | WARNING          |
+| `POST /collect` sem token / token errado (401) — nunca o valor | WARNING |
 | `/health` sem banco (503) — só o tipo da exceção | ERROR          |
 | CLI: erro de uso / erro da NASA                | WARNING / ERROR  |
 
@@ -356,8 +432,13 @@ O CI (GitHub Actions, `.github/workflows/ci.yml`) executa `ruff check`, `ruff fo
   documentado pela NASA. Períodos maiores devem ser coletados em várias execuções.
 - **Floats na resposta JSON**: o banco guarda `NUMERIC` exato; a API expõe números JSON, mais
   práticos para consumidores. Se precisão decimal exata for exigida, bastaria serializar como string.
-- **Fora do escopo, de propósito**: autenticação na API, cache, filas e agendamento da coleta
-  (um `cron` chamando `docker compose run --rm collector collect` resolveria o agendamento).
+- **Token só na coleta**: as consultas são públicas; apenas `POST /collect` (que gasta cota da
+  NASA e escreve no banco) pode exigir um token compartilhado (`COLLECT_TOKEN`), comparado em
+  tempo constante. Suficiente para uma demo; não é um sistema de usuários.
+- **Agendamento fora da aplicação**: na demo, um workflow do GitHub Actions chama
+  `POST /collect` diariamente (cron jobs não são gratuitos no Render). Localmente, um `cron`
+  chamando `docker compose run --rm collector collect` faria o mesmo.
+- **Fora do escopo, de propósito**: autenticação de usuários, cache e filas.
 - **Imagem Docker**: multi-stage, dependências travadas no `uv.lock`, usuário não-root (uid 10001),
   sem segredos (`.env` fica fora pelo `.dockerignore`), `HEALTHCHECK` em `/health`.
 
@@ -368,19 +449,22 @@ O CI (GitHub Actions, `.github/workflows/ci.yml`) executa `ruff check`, `ruff fo
 ├── alembic/                  # migrations (schema versionado)
 │   └── versions/0001_create_asteroids_and_close_approaches.py
 ├── app/
-│   ├── api/                  # rotas, schemas de resposta e dependências FastAPI
+│   ├── api/                  # rotas, schemas, dependências (inclui token da coleta) e OpenAPI
 │   ├── clients/nasa_neows.py # cliente HTTP da NeoWs (retry, parsing, validação da janela)
 │   ├── core/                 # configuração, logging e regras da janela de datas
 │   ├── db/                   # base declarativa, modelos e sessão SQLAlchemy
 │   ├── services/             # coletor (escrita idempotente) e consultas (leitura)
 │   ├── cli.py                # python -m app.cli collect [--start ...] [--end ...]
 │   └── main.py               # aplicação FastAPI
-├── docker/start-api.sh       # migrations + uvicorn
+├── docker/start-api.sh       # migrations + uvicorn (porta via PORT, padrão 8000)
 ├── tests/
 │   ├── fixtures/neows_feed.json
 │   ├── unit/
 │   └── integration/
-├── .github/workflows/ci.yml
+├── .github/workflows/
+│   ├── ci.yml                # lint, testes com PostgreSQL e build da imagem
+│   └── collect.yml           # coleta diária na demo (POST /collect com token)
+├── render.yaml               # Blueprint do Render (API + PostgreSQL, plano Free)
 ├── Dockerfile
 ├── docker-compose.yml
 ├── Makefile
