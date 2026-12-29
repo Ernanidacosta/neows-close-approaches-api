@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_feed_client
+from app.api.deps import get_db, get_feed_client, get_today
 from app.api.schemas import (
     AsteroidDetail,
     CloseApproachOut,
@@ -15,19 +15,42 @@ from app.api.schemas import (
     ErrorOut,
     HealthOut,
 )
-from app.clients.nasa_neows import InvalidDateRangeError, NasaApiError, default_date_range
+from app.clients.nasa_neows import NasaApiError
+from app.core.dates import InvalidDateRangeError, resolve_date_range
 from app.services import queries
 from app.services.collector import FeedClient, collect_feed
 
 router = APIRouter()
 
 DbSession = Annotated[Session, Depends(get_db)]
-StartDate = Annotated[
-    date | None, Query(description="Data inicial (UTC, inclusiva), formato YYYY-MM-DD.")
-]
-EndDate = Annotated[
-    date | None, Query(description="Data final (UTC, inclusiva), formato YYYY-MM-DD.")
-]
+Today = Annotated[date, Depends(get_today)]
+
+_DATE_FORMAT = "Formato YYYY-MM-DD, dia UTC, inclusivo."
+_QUERY_WINDOW_NOTE = (
+    "A consulta não tem limite de tamanho: para ver dados fora da janela padrão "
+    "(hoje .. hoje+6), informe as datas explicitamente."
+)
+_COLLECT_WINDOW_NOTE = "A coleta aceita no máximo 7 dias (limite da NASA)."
+
+
+def _start_date_param(note: str):
+    return Query(
+        description=(
+            f"Data inicial. {_DATE_FORMAT} Padrão: hoje (UTC); se só `end_date` for "
+            f"informado, `end_date` - 6 dias. {note}"
+        )
+    )
+
+
+def _end_date_param(note: str):
+    return Query(
+        description=(
+            f"Data final. {_DATE_FORMAT} Padrão: hoje + 6 dias (UTC); se só `start_date` for "
+            f"informado, `start_date` + 6 dias. {note}"
+        )
+    )
+
+
 Hazardous = Annotated[
     bool | None,
     Query(description="Filtra por asteroides potencialmente perigosos (true) ou não (false)."),
@@ -35,13 +58,16 @@ Hazardous = Annotated[
 
 
 def _filters(
-    start_date: StartDate = None, end_date: EndDate = None, hazardous: Hazardous = None
+    today: Today,
+    start_date: Annotated[date | None, _start_date_param(_QUERY_WINDOW_NOTE)] = None,
+    end_date: Annotated[date | None, _end_date_param(_QUERY_WINDOW_NOTE)] = None,
+    hazardous: Hazardous = None,
 ) -> queries.ApproachFilters:
-    if start_date and end_date and end_date < start_date:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "end_date must be on or after start_date"
-        )
-    return queries.ApproachFilters(start_date=start_date, end_date=end_date, hazardous=hazardous)
+    try:
+        start, end = resolve_date_range(start_date, end_date, today)
+    except InvalidDateRangeError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    return queries.ApproachFilters(start_date=start, end_date=end, hazardous=hazardous)
 
 
 Filters = Annotated[queries.ApproachFilters, Depends(_filters)]
@@ -67,6 +93,7 @@ def health(db: DbSession) -> HealthOut:
     response_model=CloseApproachPage,
     tags=["approaches"],
     summary="Lista aproximações com filtros, ordenação e paginação",
+    description="Sem datas, consulta a janela padrão: hoje .. hoje+6 (UTC).",
 )
 def list_approaches(
     db: DbSession,
@@ -83,6 +110,8 @@ def list_approaches(
 ) -> CloseApproachPage:
     total, items = queries.list_approaches(db, filters, order_by, direction, limit, offset)
     return CloseApproachPage(
+        start_date=filters.start_date,
+        end_date=filters.end_date,
         total=total,
         limit=limit,
         offset=offset,
@@ -95,12 +124,16 @@ def list_approaches(
     response_model=CloseApproachOut,
     tags=["approaches"],
     summary="Aproximação de menor distância no período",
+    description="Sem datas, considera a janela padrão: hoje .. hoje+6 (UTC).",
     responses={404: {"model": ErrorOut, "description": "Nenhuma aproximação no período."}},
 )
 def closest_approach(db: DbSession, filters: Filters) -> CloseApproachOut:
     approach = queries.get_closest_approach(db, filters)
     if approach is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "no close approaches found for the period")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            f"no close approaches found between {filters.start_date} and {filters.end_date}",
+        )
     return CloseApproachOut.model_validate(approach)
 
 
@@ -124,7 +157,7 @@ def get_asteroid(db: DbSession, neo_id: str) -> AsteroidDetail:
     tags=["collect"],
     summary="Coleta dados da NASA NeoWs para o período (máx. 7 dias)",
     description=(
-        "Executa a mesma coleta do CLI. Sem datas, coleta hoje (UTC) + 6 dias. "
+        "Executa a mesma coleta do CLI. Sem datas, coleta hoje .. hoje+6 (UTC). "
         "Idempotente: repetir a coleta não duplica registros."
     ),
     responses={
@@ -135,12 +168,12 @@ def get_asteroid(db: DbSession, neo_id: str) -> AsteroidDetail:
 def collect(
     db: DbSession,
     client: Annotated[FeedClient, Depends(get_feed_client)],
-    start_date: StartDate = None,
-    end_date: EndDate = None,
+    today: Today,
+    start_date: Annotated[date | None, _start_date_param(_COLLECT_WINDOW_NOTE)] = None,
+    end_date: Annotated[date | None, _end_date_param(_COLLECT_WINDOW_NOTE)] = None,
 ) -> CollectOut:
-    start = start_date or default_date_range()[0]
-    end = end_date or default_date_range(start)[1]
     try:
+        start, end = resolve_date_range(start_date, end_date, today)
         result = collect_feed(db, client, start, end)
     except InvalidDateRangeError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc

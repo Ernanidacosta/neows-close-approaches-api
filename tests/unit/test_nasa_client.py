@@ -9,7 +9,6 @@ from app.clients.nasa_neows import (
     InvalidDateRangeError,
     NasaApiError,
     NeoWsClient,
-    default_date_range,
     parse_feed,
     validate_date_range,
 )
@@ -61,10 +60,6 @@ def test_validate_date_range_rejects_end_before_start() -> None:
 def test_validate_date_range_rejects_more_than_seven_days() -> None:
     with pytest.raises(InvalidDateRangeError, match="at most 7 days"):
         validate_date_range(date(2026, 1, 1), date(2026, 1, 8))
-
-
-def test_default_date_range_is_seven_days_from_today() -> None:
-    assert default_date_range(date(2026, 12, 29)) == (date(2026, 12, 29), date(2027, 1, 4))
 
 
 # --- parsing ------------------------------------------------------------------------------

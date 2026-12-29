@@ -30,8 +30,10 @@ _ORDER_COLUMNS = {
 
 @dataclass(frozen=True, slots=True)
 class ApproachFilters:
-    start_date: date | None = None
-    end_date: date | None = None
+    """Período (dias UTC, inclusivos) já resolvido e filtro opcional de periculosidade."""
+
+    start_date: date
+    end_date: date
     hazardous: bool | None = None
 
 
@@ -40,17 +42,16 @@ def _start_of_day(day: date) -> datetime:
 
 
 def _filtered_approaches(filters: ApproachFilters) -> Select[tuple[CloseApproach]]:
-    """Aproximações com o asteroide carregado via JOIN; datas são dias UTC inclusivos."""
+    """Aproximações com o asteroide carregado via JOIN."""
     stmt = (
         select(CloseApproach)
         .join(CloseApproach.asteroid)
         .options(contains_eager(CloseApproach.asteroid))
+        .where(
+            CloseApproach.approach_at >= _start_of_day(filters.start_date),
+            CloseApproach.approach_at < _start_of_day(filters.end_date + timedelta(days=1)),
+        )
     )
-    if filters.start_date is not None:
-        stmt = stmt.where(CloseApproach.approach_at >= _start_of_day(filters.start_date))
-    if filters.end_date is not None:
-        next_day = _start_of_day(filters.end_date + timedelta(days=1))
-        stmt = stmt.where(CloseApproach.approach_at < next_day)
     if filters.hazardous is not None:
         stmt = stmt.where(Asteroid.is_potentially_hazardous.is_(filters.hazardous))
     return stmt

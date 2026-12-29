@@ -1,23 +1,37 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.deps import get_db, get_feed_client
+from app.api.deps import get_db, get_feed_client, get_today
 from app.clients.nasa_neows import NasaApiError
 from app.main import app
 from app.services.collector import collect_feed
 
 
+@dataclass
+class Clock:
+    """ "Hoje" controlado pelos testes (o relógio real nunca é usado)."""
+
+    today: date = date(2026, 12, 29)
+
+
 @pytest.fixture
-def api(session_factory, fake_client) -> Iterator[TestClient]:
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def api(session_factory, fake_client, clock) -> Iterator[TestClient]:
     def override_db():
         with session_factory() as session:
             yield session
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_feed_client] = lambda: fake_client
+    app.dependency_overrides[get_today] = lambda: clock.today
     with TestClient(app) as client:
         yield client
     app.dependency_overrides.clear()
@@ -49,7 +63,80 @@ def test_list_approaches_empty_database_returns_empty_page(api) -> None:
     response = api.get("/approaches")
 
     assert response.status_code == 200
-    assert response.json() == {"total": 0, "limit": 50, "offset": 0, "items": []}
+    assert response.json() == {
+        "start_date": "2026-12-29",
+        "end_date": "2027-01-04",
+        "total": 0,
+        "limit": 50,
+        "offset": 0,
+        "items": [],
+    }
+
+
+# --- janela de datas padrão (resolvida por requisição) ------------------------------------
+
+
+@pytest.mark.usefixtures("seeded")
+def test_list_approaches_without_dates_uses_today_window(api, clock) -> None:
+    clock.today = date(2026, 12, 30)
+
+    body = api.get("/approaches").json()
+
+    assert (body["start_date"], body["end_date"]) == ("2026-12-30", "2027-01-05")
+    assert _neo_ids(body) == ["3177201", "54321000"]
+
+
+@pytest.mark.usefixtures("seeded")
+def test_default_window_follows_today_on_each_request(api, clock) -> None:
+    assert api.get("/approaches").json()["total"] == 4
+
+    clock.today = date(2027, 2, 1)
+
+    body = api.get("/approaches").json()
+    assert body["total"] == 0
+    assert (body["start_date"], body["end_date"]) == ("2027-02-01", "2027-02-07")
+
+
+@pytest.mark.usefixtures("seeded")
+@pytest.mark.parametrize(
+    ("params", "window", "expected"),
+    [
+        ({"start_date": "2026-12-30"}, ("2026-12-30", "2027-01-05"), ["3177201", "54321000"]),
+        ({"end_date": "2026-12-29"}, ("2026-12-23", "2026-12-29"), ["2099942", "3177201"]),
+        # Consultas aceitam intervalos explícitos maiores que 7 dias.
+        (
+            {"start_date": "2026-01-01", "end_date": "2026-12-31"},
+            ("2026-01-01", "2026-12-31"),
+            ["2099942", "3177201", "3177201", "54321000"],
+        ),
+    ],
+)
+def test_list_approaches_partial_and_explicit_windows(api, params, window, expected) -> None:
+    body = api.get("/approaches", params=params).json()
+
+    assert (body["start_date"], body["end_date"]) == window
+    assert _neo_ids(body) == expected
+
+
+@pytest.mark.usefixtures("seeded")
+def test_closest_without_dates_uses_today_window(api, clock) -> None:
+    clock.today = date(2026, 12, 23)  # janela 23..29: só as passagens do dia 29
+
+    body = api.get("/approaches/closest").json()
+
+    assert body["asteroid"]["neo_id"] == "2099942"
+
+
+@pytest.mark.usefixtures("seeded")
+def test_closest_404_mentions_resolved_window(api, clock) -> None:
+    clock.today = date(2027, 2, 1)
+
+    response = api.get("/approaches/closest")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == (
+        "no close approaches found between 2027-02-01 and 2027-02-07"
+    )
 
 
 @pytest.mark.usefixtures("seeded")
@@ -93,8 +180,6 @@ def test_list_approaches_ordering(api, params, expected) -> None:
     [
         ({"hazardous": "true"}, ["2099942"]),
         ({"hazardous": "false"}, ["3177201", "3177201", "54321000"]),
-        ({"start_date": "2026-12-30"}, ["3177201", "54321000"]),
-        ({"end_date": "2026-12-29"}, ["2099942", "3177201"]),
         (
             {"start_date": "2026-12-30", "end_date": "2026-12-30", "hazardous": "false"},
             ["3177201", "54321000"],
@@ -215,18 +300,41 @@ def test_collect_endpoint_is_idempotent(api, fake_client) -> None:
     assert fake_client.calls == [(date(2026, 12, 29), date(2026, 12, 30))] * 2
 
 
-def test_collect_endpoint_defaults_to_seven_day_window(api, fake_client) -> None:
-    assert api.post("/collect").status_code == 200
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({}, (date(2026, 12, 29), date(2027, 1, 4))),
+        ({"start_date": "2026-12-01"}, (date(2026, 12, 1), date(2026, 12, 7))),
+        ({"end_date": "2026-12-10"}, (date(2026, 12, 4), date(2026, 12, 10))),
+    ],
+)
+def test_collect_endpoint_default_window(api, fake_client, params, expected) -> None:
+    assert api.post("/collect", params=params).status_code == 200
 
-    start, end = fake_client.calls[0]
-    assert (end - start).days == 6
+    assert fake_client.calls == [expected]
 
 
-def test_collect_endpoint_rejects_invalid_window(api, fake_client) -> None:
-    response = api.post("/collect", params={"start_date": "2026-12-01", "end_date": "2026-12-31"})
+def test_collect_endpoint_default_window_follows_today(api, fake_client, clock) -> None:
+    clock.today = date(2027, 3, 10)
+
+    response = api.post("/collect")
+
+    assert response.json()["start_date"] == "2027-03-10"
+    assert fake_client.calls == [(date(2027, 3, 10), date(2027, 3, 16))]
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"start_date": "2026-12-01", "end_date": "2026-12-31"}, "at most 7 days"),
+        ({"start_date": "2026-12-30", "end_date": "2026-12-29"}, "on or after"),
+    ],
+)
+def test_collect_endpoint_rejects_invalid_window(api, fake_client, params, message) -> None:
+    response = api.post("/collect", params=params)
 
     assert response.status_code == 422
-    assert "at most 7 days" in response.json()["detail"]
+    assert message in response.json()["detail"]
     assert fake_client.calls == []
 
 

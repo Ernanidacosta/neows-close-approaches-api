@@ -45,6 +45,8 @@ class CloseApproachOut(CloseApproachBase):
 
 
 class CloseApproachPage(BaseModel):
+    start_date: date = Field(description="Início do período consultado (dia UTC, inclusivo).")
+    end_date: date = Field(description="Fim do período consultado (dia UTC, inclusivo).")
     total: int = Field(description="Total de registros que atendem aos filtros.")
     limit: int
     offset: int

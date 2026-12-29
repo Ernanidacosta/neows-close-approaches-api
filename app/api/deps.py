@@ -1,11 +1,18 @@
 from collections.abc import Iterator
+from datetime import date
 
 from sqlalchemy.orm import Session
 
 from app.clients.nasa_neows import NeoWsClient
 from app.core.config import get_settings
+from app.core.dates import today_utc
 from app.db.session import get_sessionmaker
 from app.services.collector import FeedClient
+
+
+def get_today() -> date:
+    """ "Hoje" em UTC, resolvido a cada requisição (substituível nos testes)."""
+    return today_utc()
 
 
 def get_db() -> Iterator[Session]:

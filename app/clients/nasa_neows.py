@@ -18,6 +18,19 @@ from typing import Any, Self
 
 import httpx
 
+from app.core.dates import InvalidDateRangeError
+
+__all__ = [
+    "MAX_FEED_DAYS",
+    "CloseApproach",
+    "InvalidDateRangeError",
+    "NasaApiError",
+    "NearEarthObject",
+    "NeoWsClient",
+    "parse_feed",
+    "validate_date_range",
+]
+
 logger = logging.getLogger(__name__)
 
 MAX_FEED_DAYS = 7
@@ -25,10 +38,6 @@ MAX_FEED_DAYS = 7
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
-
-
-class InvalidDateRangeError(ValueError):
-    """Intervalo de datas inválido para o /feed."""
 
 
 class NasaApiError(RuntimeError):
@@ -72,12 +81,6 @@ def validate_date_range(start: date, end: date) -> None:
             f"date range must span at most {MAX_FEED_DAYS} days (got {days}); "
             "split the collection into smaller windows"
         )
-
-
-def default_date_range(today: date | None = None) -> tuple[date, date]:
-    """Janela padrão: hoje (UTC) + 6 dias = 7 dias, o máximo aceito pela NASA."""
-    start = today or datetime.now(UTC).date()
-    return start, start + timedelta(days=MAX_FEED_DAYS - 1)
 
 
 def _to_decimal(value: Any) -> Decimal | None:

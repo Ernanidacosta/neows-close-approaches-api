@@ -3,7 +3,8 @@
 Uso:
     python -m app.cli collect [--start YYYY-MM-DD] [--end YYYY-MM-DD]
 
-Sem argumentos coleta hoje (UTC) + 6 dias, a janela máxima aceita pela NASA.
+Sem argumentos coleta hoje (UTC) + 6 dias, a janela máxima aceita pela NASA. Só --start:
+start + 6 dias. Só --end: end - 6 dias .. end.
 """
 
 import argparse
@@ -13,14 +14,9 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import date
 
-from app.clients.nasa_neows import (
-    InvalidDateRangeError,
-    NasaApiError,
-    NeoWsClient,
-    default_date_range,
-    validate_date_range,
-)
+from app.clients.nasa_neows import NasaApiError, NeoWsClient, validate_date_range
 from app.core.config import get_settings
+from app.core.dates import InvalidDateRangeError, resolve_date_range, today_utc
 from app.core.logging import configure_logging
 from app.db.session import get_sessionmaker
 from app.services.collector import collect_feed
@@ -45,10 +41,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def resolve_dates(start: date | None, end: date | None) -> tuple[date, date]:
-    default_start, _ = default_date_range()
-    start = start or default_start
-    end = end or default_date_range(start)[1]
+def resolve_dates(
+    start: date | None, end: date | None, today: date | None = None
+) -> tuple[date, date]:
+    start, end = resolve_date_range(start, end, today or today_utc())
     validate_date_range(start, end)
     return start, end
 
