@@ -34,6 +34,22 @@ def test_settings_collect_token(monkeypatch, raw, expected) -> None:
     assert (token.get_secret_value() if token else None) == expected
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("", "DEMO_KEY"), ("   ", "DEMO_KEY"), ("my-real-key", "my-real-key")],
+)
+def test_settings_nasa_api_key(monkeypatch, raw, expected) -> None:
+    monkeypatch.setenv("NASA_API_KEY", raw)
+
+    assert Settings(_env_file=None).nasa_api_key.get_secret_value() == expected
+
+
+def test_settings_nasa_api_key_defaults_to_demo_key(monkeypatch) -> None:
+    monkeypatch.delenv("NASA_API_KEY", raising=False)
+
+    assert Settings(_env_file=None).nasa_api_key.get_secret_value() == "DEMO_KEY"
+
+
 def test_settings_collect_token_disabled_by_default(monkeypatch) -> None:
     monkeypatch.delenv("COLLECT_TOKEN", raising=False)
 
