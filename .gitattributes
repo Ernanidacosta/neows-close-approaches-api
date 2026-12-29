@@ -1,0 +1,8 @@
+# Normaliza finais de linha para LF em qualquer sistema (inclusive Windows com core.autocrlf),
+# evitando que scripts shell usados no container quebrem com CRLF.
+* text=auto eol=lf
+
+# Binários (não normalizar)
+*.png binary
+*.jpg binary
+*.ico binary
