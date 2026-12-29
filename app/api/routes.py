@@ -164,8 +164,8 @@ def get_asteroid(db: DbSession, neo_id: str) -> AsteroidDetail:
     description=(
         "Executa a mesma coleta do CLI. Sem datas, coleta hoje .. hoje+6 (UTC). "
         "Idempotente: repetir a coleta não duplica registros. "
-        "Se o servidor define `COLLECT_TOKEN`, exige o header `X-Collect-Token` "
-        "(no Swagger, use o botão Authorize)."
+        "Na demo pública, exige o header `X-Collect-Token` (retorna 401 sem ele); "
+        "localmente, a coleta é aberta."
     ),
     dependencies=[Depends(require_collect_token)],
     responses={

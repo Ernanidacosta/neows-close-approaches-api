@@ -22,8 +22,9 @@ collect_token_header = APIKeyHeader(
     name=COLLECT_TOKEN_HEADER,
     scheme_name="CollectToken",
     description=(
-        "Token da coleta. Exigido apenas quando o servidor define `COLLECT_TOKEN` "
-        "(como na demo pública); localmente a coleta fica aberta."
+        "Necessário apenas na demo pública, que é somente leitura: os dados são atualizados "
+        "automaticamente todos os dias. Para testar a coleta, rode o projeto localmente com "
+        "Docker, onde ela não exige token."
     ),
     auto_error=False,
 )

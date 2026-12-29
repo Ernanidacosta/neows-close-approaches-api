@@ -488,10 +488,15 @@ def test_openapi_declares_token_only_for_collect(api) -> None:
         "in": "header",
         "name": "X-Collect-Token",
         "description": (
-            "Token da coleta. Exigido apenas quando o servidor define `COLLECT_TOKEN` "
-            "(como na demo pública); localmente a coleta fica aberta."
+            "Necessário apenas na demo pública, que é somente leitura: os dados são atualizados "
+            "automaticamente todos os dias. Para testar a coleta, rode o projeto localmente com "
+            "Docker, onde ela não exige token."
         ),
     }
+    assert schema["paths"]["/collect"]["post"]["description"].endswith(
+        "Na demo pública, exige o header `X-Collect-Token` (retorna 401 sem ele); "
+        "localmente, a coleta é aberta."
+    )
     secured = {
         (path, method)
         for path, item in schema["paths"].items()
