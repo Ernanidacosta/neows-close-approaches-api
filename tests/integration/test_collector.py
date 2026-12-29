@@ -1,3 +1,4 @@
+import logging
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -35,6 +36,16 @@ def test_collect_persists_asteroids_and_approaches(db_session, fake_client) -> N
     # NUMERIC preserva todas as casas decimais recebidas da NASA.
     assert approach.miss_distance_km == Decimal("43967184.876039304")
     assert approach.collected_at is not None
+
+
+def test_collect_logs_summary(db_session, fake_client, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="app.services.collector")
+
+    collect_feed(db_session, fake_client, START, END)
+
+    assert [r.message for r in caplog.records if r.name == "app.services.collector"] == [
+        "Collected 2026-12-29..2026-12-30: 3 asteroids upserted, 4/4 approaches inserted"
+    ]
 
 
 def test_collect_is_idempotent(db_session, fake_client) -> None:

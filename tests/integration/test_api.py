@@ -1,12 +1,16 @@
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_feed_client, get_today
-from app.clients.nasa_neows import NasaApiError
+from app.clients.nasa_neows import NasaApiError, NeoWsClient
 from app.main import app
 from app.services.collector import collect_feed
 
@@ -353,12 +357,18 @@ def test_collect_endpoint_default_window_follows_today(api, fake_client, clock) 
         ({"start_date": "2026-12-30", "end_date": "2026-12-29"}, "on or after"),
     ],
 )
-def test_collect_endpoint_rejects_invalid_window(api, fake_client, params, message) -> None:
+def test_collect_endpoint_rejects_invalid_window(api, fake_client, caplog, params, message) -> None:
+    caplog.set_level(logging.INFO, logger="app.api.routes")
+
     response = api.post("/collect", params=params)
 
     assert response.status_code == 422
     assert message in response.json()["detail"]
     assert fake_client.calls == []
+    assert any(
+        r.name == "app.api.routes" and r.levelno == logging.INFO and message in r.message
+        for r in caplog.records
+    )
 
 
 def test_collect_endpoint_maps_nasa_failure_to_502(api, fake_client, monkeypatch) -> None:
@@ -371,6 +381,59 @@ def test_collect_endpoint_maps_nasa_failure_to_502(api, fake_client, monkeypatch
 
     assert response.status_code == 502
     assert response.json() == {"detail": "NeoWs returned HTTP 503"}
+
+
+def test_collect_failure_is_logged_without_api_key(api, caplog) -> None:
+    secret = "secret-key-for-logs-test"
+    leaky_url = f"https://api.nasa.gov/neo/rest/v1/feed?api_key={secret}"
+
+    def nasa(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error_message": f"bad {leaky_url}", "request": leaky_url})
+
+    real_client = NeoWsClient(
+        api_key=secret,
+        base_url="https://api.nasa.test/neo/rest/v1",
+        max_retries=0,
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(nasa), base_url="https://api.nasa.test/neo/rest/v1"
+        ),
+    )
+    app.dependency_overrides[get_feed_client] = lambda: real_client
+
+    response = api.post("/collect", params={"start_date": "2026-12-29", "end_date": "2026-12-29"})
+
+    assert response.status_code == 502
+    failures = [r for r in caplog.records if r.name == "app.api.routes"]
+    assert [r.levelno for r in failures] == [logging.WARNING]
+    assert "collect 2026-12-29..2026-12-29 failed: NeoWs returned HTTP 400" in failures[0].message
+    assert secret not in caplog.text
+    assert secret not in response.text
+
+
+# --- logs de /health ----------------------------------------------------------------------
+
+
+def test_health_failure_is_logged_without_credentials(api, caplog) -> None:
+    password = "s3cr3t-db-password"
+    broken_engine = create_engine(f"postgresql+psycopg://neows:{password}@127.0.0.1:1/neows")
+
+    def broken_db():
+        with Session(broken_engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = broken_db
+    try:
+        response = api.get("/health")
+    finally:
+        broken_engine.dispose()
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "database unavailable"}
+    errors = [r for r in caplog.records if r.name == "app.api.routes"]
+    assert [r.levelno for r in errors] == [logging.ERROR]
+    assert errors[0].message == "health check failed: database unavailable (OperationalError)"
+    assert password not in caplog.text
+    assert "127.0.0.1:1" not in caplog.text
 
 
 # --- OpenAPI ------------------------------------------------------------------------------

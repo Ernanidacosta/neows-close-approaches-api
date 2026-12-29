@@ -1,3 +1,4 @@
+import logging
 from datetime import date
 from typing import Annotated
 
@@ -19,6 +20,8 @@ from app.clients.nasa_neows import NasaApiError
 from app.core.dates import InvalidDateRangeError, resolve_date_range
 from app.services import queries
 from app.services.collector import FeedClient, collect_feed
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -84,6 +87,8 @@ def health(db: DbSession) -> HealthOut:
     try:
         db.execute(text("SELECT 1"))
     except SQLAlchemyError as exc:
+        # Só o tipo da exceção: a mensagem do driver pode conter host/usuário do DSN.
+        logger.error("health check failed: database unavailable (%s)", type(exc).__name__)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "database unavailable") from exc
     return HealthOut(status="ok", database="ok")
 
@@ -176,7 +181,10 @@ def collect(
         start, end = resolve_date_range(start_date, end_date, today)
         result = collect_feed(db, client, start, end)
     except InvalidDateRangeError as exc:
+        logger.info("collect rejected: %s", exc)
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except NasaApiError as exc:
+        # A mensagem de NasaApiError já é higienizada (nunca contém a chave).
+        logger.warning("collect %s..%s failed: %s", start, end, exc)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
     return CollectOut.model_validate(result, from_attributes=True)
