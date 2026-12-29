@@ -24,6 +24,10 @@ services:
         generateValue: true
       - key: LOG_LEVEL
         value: INFO
+      # O uvicorn (--proxy-headers) só confia em X-Forwarded-* vindos destes IPs. O serviço só
+      # é alcançável pelo proxy do Render, cujo IP interno não é fixo.
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
 
 databases:
   - name: neows-db
