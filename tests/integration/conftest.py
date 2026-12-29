@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.clients.nasa_neows import NearEarthObject, parse_feed
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://neows:neows@localhost:5432/neows_test"
+DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://neows:neows@localhost:5433/neows_test"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

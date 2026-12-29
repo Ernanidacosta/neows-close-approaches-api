@@ -8,8 +8,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-neows}
       POSTGRES_DB: ${POSTGRES_DB:-neows}
     ports:
-      # Publicado só em localhost: permite rodar testes/CLI do host.
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      # Publicado só em localhost: permite rodar testes/CLI do host. Usa 5433 no host para
+      # não conflitar com um PostgreSQL local já instalado na porta padrão.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

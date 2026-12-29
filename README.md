@@ -125,7 +125,7 @@ O compose sobe:
 
 | Serviço     | Descrição                                                                 |
 |-------------|---------------------------------------------------------------------------|
-| `db`        | `postgres:16-alpine`, healthcheck `pg_isready`, volume nomeado `pgdata`   |
+| `db`        | `postgres:16-alpine`, healthcheck `pg_isready`, volume nomeado `pgdata`, publicado em `127.0.0.1:5433` |
 | `api`       | roda `alembic upgrade head` e inicia o uvicorn na porta 8000              |
 | `collector` | mesma imagem, executa o CLI de coleta (perfil `tools`, sob demanda)       |
 
@@ -230,7 +230,8 @@ host (`API_PORT`, padrão 8000). Para acessar de outra máquina:
 2. Libere a porta TCP 8000 no firewall / security group do provedor;
 3. Acesse `http://<IP-ou-DNS-do-servidor>:8000/docs`.
 
-O PostgreSQL é publicado apenas em `127.0.0.1` do host, portanto **não** fica exposto à rede.
+O PostgreSQL é publicado apenas em `127.0.0.1:5433` do host (`POSTGRES_PORT`), portanto **não**
+fica exposto à rede.
 Em produção, recomenda-se colocar um proxy reverso com HTTPS (ex.: Nginx/Caddy) na frente da API
 e trocar as credenciais padrão do banco no `.env`. Sem abrir portas, também é possível usar um
 túnel SSH: `ssh -L 8000:localhost:8000 usuario@servidor` e abrir `http://localhost:8000/docs`.
@@ -239,7 +240,7 @@ túnel SSH: `ssh -L 8000:localhost:8000 usuario@servidor` e abrir `http://localh
 
 ```bash
 uv sync                            # cria .venv com Python 3.12 e dependências de dev
-docker compose up -d --wait db     # PostgreSQL para a aplicação e para os testes
+docker compose up -d --wait db     # PostgreSQL em localhost:5433 (app e testes)
 uv run alembic upgrade head        # aplica as migrations (DATABASE_URL do .env)
 uv run uvicorn app.main:app --reload
 uv run python -m app.cli collect --start 2026-12-29 --end 2026-12-30
@@ -259,7 +260,8 @@ make lint        # ruff check + ruff format --check
   schema criado pelas migrations do Alembic. Cobrem a idempotência do coletor e os endpoints
   (filtros, ordenação, paginação, 404, 422, 502) via `TestClient`.
   - O banco é definido por `TEST_DATABASE_URL`
-    (padrão `postgresql+psycopg://neows:neows@localhost:5432/neows_test`) e é criado
+    (padrão `postgresql+psycopg://neows:neows@localhost:5433/neows_test`, o PostgreSQL do
+    compose) e é criado
     automaticamente se não existir. Os dados de teste são truncados a cada teste.
   - Sem PostgreSQL acessível, os testes de integração são pulados com aviso; com `REQUIRE_DB=1`
     (usado no CI) eles falham.
