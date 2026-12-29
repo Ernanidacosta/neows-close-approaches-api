@@ -32,6 +32,11 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]
 
+[tool.ruff.lint.isort]
+# A pasta local `alembic/` faria o ruff tratar o pacote alembic como first-party.
+known-third-party = ["alembic"]
+known-first-party = ["app"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
