@@ -7,8 +7,16 @@ Coleta dados de **aproximações de asteroides à Terra** da API pública
 Stack: Python 3.12 · FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL 16 · httpx · Pydantic v2 ·
 pytest · ruff · Docker Compose · uv.
 
+## Demo online
+
+- Swagger: <https://neows-api.onrender.com/docs> · exemplo: <https://neows-api.onrender.com/approaches/closest>
+- Hospedada em plano gratuito: o primeiro acesso após inatividade pode levar ~1 min.
+- Deploy automático via Render Blueprint (`render.yaml`) após o CI passar; dados atualizados
+  diariamente por workflow agendado; na demo, `POST /collect` exige token.
+
 ## Sumário
 
+- [Demo online](#demo-online)
 - [Por que a NeoWs](#por-que-a-neows)
 - [Arquitetura](#arquitetura)
 - [Modelo de dados](#modelo-de-dados)
