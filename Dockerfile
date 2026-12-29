@@ -35,7 +35,8 @@ COPY --chmod=755 docker/start-api.sh /usr/local/bin/start-api
 USER app
 EXPOSE 8000
 
+# Lê PORT em tempo de execução (mesma regra do start-api: padrão 8000).
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT', '8000'), timeout=2)"]
 
 CMD ["start-api"]
