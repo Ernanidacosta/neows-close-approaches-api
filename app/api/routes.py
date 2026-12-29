@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_feed_client, get_today
+from app.api.deps import get_db, get_feed_client, get_today, require_collect_token
 from app.api.schemas import (
     AsteroidDetail,
     CloseApproachOut,
@@ -163,9 +163,13 @@ def get_asteroid(db: DbSession, neo_id: str) -> AsteroidDetail:
     summary="Coleta dados da NASA NeoWs para o período (máx. 7 dias)",
     description=(
         "Executa a mesma coleta do CLI. Sem datas, coleta hoje .. hoje+6 (UTC). "
-        "Idempotente: repetir a coleta não duplica registros."
+        "Idempotente: repetir a coleta não duplica registros. "
+        "Se o servidor define `COLLECT_TOKEN`, exige o header `X-Collect-Token` "
+        "(no Swagger, use o botão Authorize)."
     ),
+    dependencies=[Depends(require_collect_token)],
     responses={
+        401: {"model": ErrorOut, "description": "Token de coleta ausente ou inválido."},
         422: {"description": "Período inválido."},
         502: {"model": ErrorOut, "description": "Falha ao consultar a NASA."},
     },

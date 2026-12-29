@@ -31,11 +31,19 @@ class Settings(BaseSettings):
     http_timeout_seconds: float = Field(default=15.0, gt=0)
     http_max_retries: int = Field(default=3, ge=0)
     log_level: str = "INFO"
+    collect_token: SecretStr | None = None
+    """Se definido, `POST /collect` exige o header `X-Collect-Token` com este valor."""
 
     @field_validator("database_url")
     @classmethod
     def _use_psycopg_driver(cls, value: str) -> str:
         return normalize_database_url(value)
+
+    @field_validator("collect_token", mode="before")
+    @classmethod
+    def _empty_token_means_disabled(cls, value: object) -> object:
+        # `COLLECT_TOKEN=` vazio (ex.: compose sem valor) equivale a não configurar.
+        return None if value in ("", None) else value
 
 
 @lru_cache

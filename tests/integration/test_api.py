@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_feed_client, get_today
 from app.clients.nasa_neows import NasaApiError, NeoWsClient
+from app.core.config import Settings, get_settings
 from app.main import app
 from app.services.collector import collect_feed
 
@@ -36,6 +37,8 @@ def api(session_factory, fake_client, clock) -> Iterator[TestClient]:
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_feed_client] = lambda: fake_client
     app.dependency_overrides[get_today] = lambda: clock.today
+    # Coleta aberta por padrão, independentemente de COLLECT_TOKEN no ambiente de quem testa.
+    app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None, collect_token=None)
     with TestClient(app) as client:
         yield client
     app.dependency_overrides.clear()
@@ -408,6 +411,95 @@ def test_collect_failure_is_logged_without_api_key(api, caplog) -> None:
     assert "collect 2026-12-29..2026-12-29 failed: NeoWs returned HTTP 400" in failures[0].message
     assert secret not in caplog.text
     assert secret not in response.text
+
+
+# --- proteção do POST /collect por token --------------------------------------------------
+
+COLLECT_TOKEN = "expected-token-value-123"
+COLLECT_PARAMS = {"start_date": "2026-12-29", "end_date": "2026-12-30"}
+
+
+@pytest.fixture
+def collect_token_configured(api) -> None:
+    # Depende de `api` para sobrescrever o override padrão (coleta aberta) definido lá.
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, collect_token=COLLECT_TOKEN
+    )
+
+
+def test_collect_is_open_when_token_not_configured(api, fake_client) -> None:
+    response = api.post("/collect", params=COLLECT_PARAMS)
+
+    assert response.status_code == 200
+    assert len(fake_client.calls) == 1
+
+
+@pytest.mark.usefixtures("collect_token_configured")
+def test_collect_accepts_correct_token(api, fake_client) -> None:
+    response = api.post(
+        "/collect", params=COLLECT_PARAMS, headers={"X-Collect-Token": COLLECT_TOKEN}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["approaches_inserted"] == 4
+
+
+@pytest.mark.usefixtures("collect_token_configured")
+@pytest.mark.parametrize(
+    ("headers", "reason"),
+    [
+        ({}, "missing"),
+        ({"X-Collect-Token": "wrong-token-value-456"}, "invalid"),
+        ({"X-Collect-Token": ""}, "missing"),  # APIKeyHeader trata vazio como ausente
+    ],
+)
+def test_collect_rejects_missing_or_wrong_token(api, fake_client, caplog, headers, reason) -> None:
+    response = api.post("/collect", params=COLLECT_PARAMS, headers=headers)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "invalid or missing collect token"}
+    assert fake_client.calls == []
+    warnings = [r for r in caplog.records if r.name == "app.api.deps"]
+    assert [r.levelno for r in warnings] == [logging.WARNING]
+    assert warnings[0].message == f"collect rejected: {reason} X-Collect-Token header"
+    assert COLLECT_TOKEN not in caplog.text
+    assert "wrong-token-value-456" not in caplog.text
+
+
+@pytest.mark.usefixtures("collect_token_configured")
+def test_collect_checks_token_before_validating_params(api, fake_client) -> None:
+    response = api.post("/collect", params={"start_date": "not-a-date"})
+
+    assert response.status_code == 401
+    assert fake_client.calls == []
+
+
+@pytest.mark.usefixtures("collect_token_configured")
+def test_query_endpoints_do_not_require_token(api) -> None:
+    assert api.get("/approaches").status_code == 200
+    assert api.get("/health").status_code == 200
+
+
+def test_openapi_declares_token_only_for_collect(api) -> None:
+    schema = api.get("/openapi.json").json()
+
+    assert schema["components"]["securitySchemes"]["CollectToken"] == {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Collect-Token",
+        "description": (
+            "Token da coleta. Exigido apenas quando o servidor define `COLLECT_TOKEN` "
+            "(como na demo pública); localmente a coleta fica aberta."
+        ),
+    }
+    secured = {
+        (path, method)
+        for path, item in schema["paths"].items()
+        for method, operation in item.items()
+        if operation.get("security")
+    }
+    assert secured == {("/collect", "post")}
+    assert schema["paths"]["/collect"]["post"]["security"] == [{"CollectToken": []}]
 
 
 # --- logs de /health ----------------------------------------------------------------------

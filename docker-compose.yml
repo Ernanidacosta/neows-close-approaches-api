@@ -27,6 +27,7 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-neows}:${POSTGRES_PASSWORD:-neows}@db:5432/${POSTGRES_DB:-neows}
       NASA_API_KEY: ${NASA_API_KEY:-DEMO_KEY}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      COLLECT_TOKEN: ${COLLECT_TOKEN:-}
     ports:
       - "${API_PORT:-8000}:8000"
     depends_on:
